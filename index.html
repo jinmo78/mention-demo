@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>멘션 댓글 컴포넌트</title>
+<style>
+  /* ── 기본 리셋 ── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+    background: #f5f5f7;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 24px;
+  }
+
+  .card {
+    background: #fff;
+    border-radius: 12px;
+    box-shadow: 0 2px 16px rgba(0,0,0,0.10);
+    padding: 28px 24px 20px;
+    width: 100%;
+    max-width: 480px;
+  }
+
+  /* ── dl/dt/dd 레이아웃 ── */
+  dl { display: flex; flex-direction: column; gap: 0; }
+  dt {
+    font-size: 13px;
+    font-weight: 600;
+    color: #666;
+    margin-bottom: 6px;
+    padding-left: 2px;
+  }
+  dd { position: relative; }
+
+  /* ── 에디터 래퍼 (textarea 대체) ── */
+  .mention-editor-wrap {
+    position: relative;
+    border: 1.5px solid #ddd;
+    border-radius: 8px;
+    transition: border-color 0.15s;
+    background: #fff;
+  }
+  .mention-editor-wrap:focus-within {
+    border-color: #e91e8c;
+    box-shadow: 0 0 0 3px rgba(233,30,140,0.10);
+  }
+
+  /* contenteditable 본체 */
+  #mention-editor {
+    min-height: 60px;
+    max-height: 160px;
+    overflow-y: auto;
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: #222;
+    outline: none;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+  #mention-editor:empty::before {
+    content: attr(data-placeholder);
+    color: #aaa;
+    pointer-events: none;
+  }
+
+  /* ── 멘션 chip 스타일 ── */
+  .mention-chip {
+    display: inline-block;
+    background: #fce4f3;
+    color: #c2185b;
+    border-radius: 4px;
+    padding: 0 4px;
+    font-weight: 600;
+    font-size: 13px;
+    line-height: 1.5;
+    user-select: none;
+    cursor: default;
+    white-space: nowrap;
+  }
+  /* 미확인 멘션 (DB에 없는 경우) */
+  .mention-chip.unverified {
+    background: #f0f0f0;
+    color: #999;
+    text-decoration: line-through;
+  }
+
+  /* ── 자동완성 드롭다운 ── */
+  #mention-dropdown {
+    display: none;
+    position: absolute;
+    left: 0; right: 0;
+    top: calc(100% + 4px);
+    background: #fff;
+    border: 1.5px solid #e0e0e0;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.12);
+    z-index: 1000;
+    overflow: hidden;
+    max-height: 200px;
+    overflow-y: auto;
+  }
+  #mention-dropdown.show { display: block; }
+
+  .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    cursor: pointer;
+    transition: background 0.1s;
+    font-size: 14px;
+    color: #222;
+  }
+  .dropdown-item:hover,
+  .dropdown-item.active {
+    background: #fce4f3;
+  }
+  .dropdown-item .avatar {
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    background: #e91e8c;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .dropdown-item .info { display: flex; flex-direction: column; gap: 1px; }
+  .dropdown-item .name { font-weight: 600; font-size: 13px; }
+  .dropdown-item .dept { font-size: 11px; color: #888; }
+  .dropdown-item .highlight { color: #e91e8c; }
+  .dropdown-empty {
+    padding: 12px 14px;
+    color: #aaa;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  /* ── 제출 버튼 ── */
+  .btn-submit {
+    margin-top: 10px;
+    width: 100%;
+    padding: 10px;
+    background: #e91e8c;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s;
+    font-family: inherit;
+  }
+  .btn-submit:hover { background: #c2185b; }
+  .btn-submit:disabled { background: #ccc; cursor: not-allowed; }
+
+  /* ── 결과 미리보기 ── */
+  #preview-box {
+    display: none;
+    margin-top: 14px;
+    background: #f8f8f8;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+    color: #444;
+    line-height: 1.7;
+  }
+  #preview-box.show { display: block; }
+  #preview-box .label {
+    font-size: 11px;
+    font-weight: 700;
+    color: #999;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  #preview-box .preview-mention { color: #e91e8c; font-weight: 700; }
+  #preview-box .preview-invalid { color: #bbb; text-decoration: line-through; }
+
+  /* 힌트 텍스트 */
+  .hint {
+    margin-top: 5px;
+    font-size: 11px;
+    color: #aaa;
+    padding-left: 2px;
+  }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <dl>
+    <dt>댓글</dt>
+    <dd>
+      <div class="mention-editor-wrap">
+        <div
+          id="mention-editor"
+          contenteditable="true"
+          data-placeholder="댓글을 입력해 주세요. @이름 으로 담당자를 멘션할 수 있습니다."
+          spellcheck="false"
+        ></div>
+        <div id="mention-dropdown"></div>
+      </div>
+      <p class="hint">💡 @이름 을 입력하면 담당자를 멘션할 수 있습니다</p>
+    </dd>
+  </dl>
+
+  <button class="btn-submit" id="btn-submit" onclick="submitComment()">댓글 등록</button>
+  <div id="preview-box">
+    <div class="label">전송될 댓글 내용</div>
+    <div id="preview-content"></div>
+  </div>
+</div>
+
+<script>
+// ──────────────────────────────────────────
+// 실제 서비스에서는 이 함수를 AJAX 호출로 교체
+// GET /api/users/search?q=검색어  → JSON 배열 반환
+// ──────────────────────────────────────────
+const MOCK_USERS = [
+  { id: 1, name: '김진일', dept: 'ES경영관리팀' },
+  { id: 2, name: '김민수', dept: '시설관리팀' },
+  { id: 3, name: '박찬호', dept: '안전관리팀' },
+  { id: 4, name: '이지영', dept: '총무팀' },
+  { id: 5, name: '최환경', dept: '환경팀' },
+  { id: 6, name: '정사업', dept: '사업팀' },
+];
+
+async function searchUsers(query) {
+  // ── AJAX 버전 (실제 서비스) ──
+  // const res = await fetch(`/api/users/search?q=${encodeURIComponent(query)}`);
+  // return await res.json();
+
+  // ── 목업 (데모용) ──
+  return MOCK_USERS.filter(u => u.name.includes(query));
+}
+
+// ──────────────────────────────────────────
+// 상태 변수
+// ──────────────────────────────────────────
+const editor    = document.getElementById('mention-editor');
+const dropdown  = document.getElementById('mention-dropdown');
+let mentionStart = -1;   // @ 입력된 커서 위치
+let mentionQuery = '';   // @ 이후 입력된 텍스트
+let activeIdx   = -1;    // 드롭다운 선택 인덱스
+let dropItems   = [];    // 현재 드롭다운 항목
+
+// ──────────────────────────────────────────
+// 입력 이벤트
+// ──────────────────────────────────────────
+editor.addEventListener('input', handleInput);
+editor.addEventListener('keydown', handleKeydown);
+editor.addEventListener('blur', (e) => {
+  // 드롭다운 클릭 시 blur 무시
+  if (e.relatedTarget && dropdown.contains(e.relatedTarget)) return;
+  setTimeout(closeDropdown, 150);
+});
+
+function handleInput() {
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
+
+  const range = sel.getRangeAt(0);
+  const node  = range.startContainer;
+
+  // 텍스트 노드에서만 처리
+  if (node.nodeType !== Node.TEXT_NODE) { closeDropdown(); return; }
+
+  const text   = node.textContent;
+  const cursor = range.startOffset;
+
+  // 커서 이전에서 @ 찾기
+  const before = text.slice(0, cursor);
+  const atIdx  = before.lastIndexOf('@');
+
+  if (atIdx === -1) { closeDropdown(); return; }
+
+  // @ 와 커서 사이에 공백이 없어야 멘션 모드
+  const between = before.slice(atIdx + 1);
+  if (/\s/.test(between)) { closeDropdown(); return; }
+
+  mentionStart = atIdx;
+  mentionQuery = between;
+  showDropdown(mentionQuery);
+}
+
+function handleKeydown(e) {
+  if (!dropdown.classList.contains('show')) return;
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    activeIdx = Math.min(activeIdx + 1, dropItems.length - 1);
+    renderDropdown(mentionQuery, dropItems);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    activeIdx = Math.max(activeIdx - 1, 0);
+    renderDropdown(mentionQuery, dropItems);
+  } else if (e.key === 'Enter' || e.key === 'Tab') {
+    if (activeIdx >= 0 && dropItems[activeIdx]) {
+      e.preventDefault();
+      insertMention(dropItems[activeIdx]);
+    }
+  } else if (e.key === 'Escape') {
+    closeDropdown();
+  }
+}
+
+// ──────────────────────────────────────────
+// 드롭다운
+// ──────────────────────────────────────────
+async function showDropdown(query) {
+  dropItems = await searchUsers(query);
+  activeIdx = dropItems.length > 0 ? 0 : -1;
+  renderDropdown(query, dropItems);
+  dropdown.classList.add('show');
+}
+
+function renderDropdown(query, users) {
+  if (users.length === 0) {
+    dropdown.innerHTML = `<div class="dropdown-empty">일치하는 담당자가 없습니다</div>`;
+    return;
+  }
+  dropdown.innerHTML = users.map((u, i) => `
+    <div class="dropdown-item ${i === activeIdx ? 'active' : ''}"
+         onmousedown="insertMention(MOCK_USERS.find(x=>x.id===${u.id}))"
+         tabindex="-1">
+      <div class="avatar">${u.name[0]}</div>
+      <div class="info">
+        <span class="name">${highlightText(u.name, query)}</span>
+        <span class="dept">${u.dept}</span>
+      </div>
+    </div>
+  `).join('');
+}
+
+function highlightText(name, query) {
+  if (!query) return name;
+  return name.replace(new RegExp(`(${query})`, 'g'),
+    '<span class="highlight">$1</span>');
+}
+
+function closeDropdown() {
+  dropdown.classList.remove('show');
+  dropdown.innerHTML = '';
+  mentionStart = -1;
+  mentionQuery = '';
+  activeIdx = -1;
+  dropItems = [];
+}
+
+// ──────────────────────────────────────────
+// 멘션 삽입
+// ──────────────────────────────────────────
+function insertMention(user) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
+
+  const range = sel.getRangeAt(0);
+  const node  = range.startContainer;
+  if (node.nodeType !== Node.TEXT_NODE) return;
+
+  const text   = node.textContent;
+  const cursor = range.startOffset;
+
+  // @ 부터 현재 커서까지 삭제
+  const before = text.slice(0, mentionStart);
+  const after  = text.slice(cursor);
+
+  // 멘션 chip 엘리먼트 생성
+  const chip = document.createElement('span');
+  chip.className = 'mention-chip';
+  chip.setAttribute('data-user-id', user.id);
+  chip.setAttribute('data-user-name', user.name);
+  chip.setAttribute('contenteditable', 'false');
+  chip.textContent = `@${user.name}`;
+
+  // 텍스트 노드를 분리하여 chip 삽입
+  const beforeNode = document.createTextNode(before);
+  const afterNode  = document.createTextNode('\u00A0' + after); // 공백 추가
+
+  const parent = node.parentNode;
+  parent.replaceChild(afterNode, node);
+  parent.insertBefore(chip, afterNode);
+  parent.insertBefore(beforeNode, chip);
+
+  // 커서를 chip 다음으로 이동
+  const newRange = document.createRange();
+  newRange.setStart(afterNode, 1);
+  newRange.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(newRange);
+
+  closeDropdown();
+  updatePreview();
+}
+
+// ──────────────────────────────────────────
+// 최종 텍스트 추출 (서버 전송용)
+// ──────────────────────────────────────────
+function getCommentData() {
+  let plainText = '';
+  const mentions = [];
+
+  editor.childNodes.forEach(node => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      plainText += node.textContent;
+    } else if (node.classList && node.classList.contains('mention-chip')) {
+      const name = node.getAttribute('data-user-name');
+      const id   = node.getAttribute('data-user-id');
+      plainText += `@${name}`;
+      mentions.push({ userId: parseInt(id), name });
+    }
+  });
+
+  return { text: plainText.trim(), mentions };
+}
+
+// ──────────────────────────────────────────
+// 미리보기 업데이트
+// ──────────────────────────────────────────
+editor.addEventListener('input', updatePreview);
+
+function updatePreview() {
+  const { text, mentions } = getCommentData();
+  if (!text) {
+    document.getElementById('preview-box').classList.remove('show');
+    return;
+  }
+  let html = text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  mentions.forEach(m => {
+    html = html.replace(
+      new RegExp(`@${m.name}`, 'g'),
+      `<span class="preview-mention">@${m.name}</span>`
+    );
+  });
+  document.getElementById('preview-content').innerHTML = html;
+  document.getElementById('preview-box').classList.add('show');
+}
+
+// ──────────────────────────────────────────
+// 댓글 등록
+// ──────────────────────────────────────────
+function submitComment() {
+  const { text, mentions } = getCommentData();
+  if (!text) { alert('댓글을 입력해 주세요.'); return; }
+
+  // 실제 서비스: AJAX POST
+  console.log('전송 데이터:', { text, mentions });
+  alert(`댓글 등록!\n내용: ${text}\n멘션: ${mentions.map(m=>m.name).join(', ') || '없음'}`);
+
+  // 에디터 초기화
+  editor.innerHTML = '';
+  document.getElementById('preview-box').classList.remove('show');
+}
+</script>
+</body>
+</html>
